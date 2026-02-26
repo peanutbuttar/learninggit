@@ -75,9 +75,19 @@ def main():
         print("Error: could not open webcam.")
         return
 
-    blink_count    = 0
-    closed_frames  = 0
-    eye_was_closed = False
+    # Counters
+    blink_count = 0                 # both eyes
+    left_wink_count = 0            # left eye only
+    right_wink_count = 0           # right eye only
+
+    # Per-eye closed frame counters and state
+    left_closed_frames = 0
+    right_closed_frames = 0
+    both_closed_frames = 0
+
+    left_was_closed = False
+    right_was_closed = False
+    both_was_closed = False
 
     while True:
         ret, frame = cap.read()
@@ -98,34 +108,70 @@ def main():
             right_ear = eye_aspect_ratio(landmarks, RIGHT_EYE)
             ear       = (left_ear + right_ear) / 2.0
 
-            eye_closed = ear < EAR_THRESHOLD
+            # Per-eye closed booleans
+            left_closed = left_ear < EAR_THRESHOLD
+            right_closed = right_ear < EAR_THRESHOLD
+            both_closed = left_closed and right_closed
 
-            if eye_closed:
-                closed_frames += 1
+            # Handle both-eyes closed (blink) tracking first
+            if both_closed:
+                both_closed_frames += 1
             else:
-                # rising edge: eyes just reopened after being closed long enough
-                if eye_was_closed and closed_frames >= CONSEC_FRAMES:
+                # rising edge for both eyes -> count blink (priority over winks)
+                if both_was_closed and both_closed_frames >= CONSEC_FRAMES:
                     blink_count += 1
-                closed_frames = 0
+                both_closed_frames = 0
 
-            eye_was_closed = eye_closed
+            # Left eye
+            if left_closed:
+                left_closed_frames += 1
+            else:
+                # left just reopened
+                if left_was_closed and left_closed_frames >= CONSEC_FRAMES:
+                    # only count a left-wink if it wasn't part of a both-eye blink
+                    if not (both_was_closed and both_closed_frames >= CONSEC_FRAMES):
+                        # ensure the other eye is open now (so single-eye event)
+                        if not right_closed:
+                            left_wink_count += 1
+                left_closed_frames = 0
+
+            # Right eye
+            if right_closed:
+                right_closed_frames += 1
+            else:
+                # right just reopened
+                if right_was_closed and right_closed_frames >= CONSEC_FRAMES:
+                    if not (both_was_closed and both_closed_frames >= CONSEC_FRAMES):
+                        if not left_closed:
+                            right_wink_count += 1
+                right_closed_frames = 0
+
+            # update previous-state flags
+            left_was_closed = left_closed
+            right_was_closed = right_closed
+            both_was_closed = both_closed
 
         # --- HUD overlay ---
         h, w = frame.shape[:2]
 
         # semi-transparent dark panel at the top
         overlay = frame.copy()
-        cv2.rectangle(overlay, (0, 0), (w, 70), (0, 0, 0), -1)
+        cv2.rectangle(overlay, (0, 0), (w, 100), (0, 0, 0), -1)
         cv2.addWeighted(overlay, 0.45, frame, 0.55, 0, frame)
 
+        # Counters (left side)
         cv2.putText(frame, f"Blinks: {blink_count}",
-                    (16, 44), cv2.FONT_HERSHEY_SIMPLEX, 1.3, (0, 255, 120), 2)
+                (16, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 120), 2)
+        cv2.putText(frame, f"Left winks: {left_wink_count}",
+                (16, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (200, 200, 0), 2)
+        cv2.putText(frame, f"Right winks: {right_wink_count}",
+                (16, 80), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 180, 200), 2)
 
         if ear is not None:
             status_color = (0, 80, 255) if ear < EAR_THRESHOLD else (0, 255, 120)
             status_text  = "CLOSED" if ear < EAR_THRESHOLD else "open"
             cv2.putText(frame, f"EAR: {ear:.2f}  [{status_text}]",
-                        (w - 270, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.72,
+                        (w - 300, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.72,
                         status_color, 2)
         else:
             cv2.putText(frame, "No face detected",
@@ -142,8 +188,17 @@ def main():
         if key in (ord('q'), 27):   # q or ESC
             break
         if key == ord('r'):
-            blink_count   = 0
-            closed_frames = 0
+            blink_count = 0
+            left_wink_count = 0
+            right_wink_count = 0
+
+            left_closed_frames = 0
+            right_closed_frames = 0
+            both_closed_frames = 0
+
+            left_was_closed = False
+            right_was_closed = False
+            both_was_closed = False
 
     cap.release()
     cv2.destroyAllWindows()
