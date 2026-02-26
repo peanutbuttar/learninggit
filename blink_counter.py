@@ -11,7 +11,12 @@ Controls:
 
 import cv2
 import mediapipe as mp
+from mediapipe.tasks import python
+from mediapipe.tasks.python import vision
 import math
+from pathlib import Path
+import time
+import urllib.request
 
 # --- Eye landmark indices for MediaPipe Face Mesh ---
 # Each tuple: (p1, p2, p3, p4, p5, p6) following the EAR formula
@@ -20,6 +25,10 @@ RIGHT_EYE = [33,  160, 158, 133, 153, 144]
 
 EAR_THRESHOLD = 0.22   # below this → eye is closed
 CONSEC_FRAMES  = 2     # frames eye must be closed to register a blink
+MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
+    "face_landmarker/float16/1/face_landmarker.task"
+)
 
 
 def euclidean(p1, p2):
@@ -40,14 +49,26 @@ def eye_aspect_ratio(landmarks, eye_indices):
     return (v1 + v2) / (2.0 * h + 1e-6)
 
 
+def ensure_model_path():
+    model_path = Path(__file__).with_name("face_landmarker.task")
+    if not model_path.exists():
+        print("Downloading face_landmarker.task...")
+        urllib.request.urlretrieve(MODEL_URL, model_path)
+    return str(model_path)
+
+
 def main():
-    mp_face_mesh = mp.solutions.face_mesh
-    face_mesh   = mp_face_mesh.FaceMesh(
-        max_num_faces=1,
-        refine_landmarks=True,
-        min_detection_confidence=0.5,
+    model_path = ensure_model_path()
+    base_options = python.BaseOptions(model_asset_path=model_path)
+    options = vision.FaceLandmarkerOptions(
+        base_options=base_options,
+        running_mode=vision.RunningMode.VIDEO,
+        num_faces=1,
+        min_face_detection_confidence=0.5,
+        min_face_presence_confidence=0.5,
         min_tracking_confidence=0.5,
     )
+    landmarker = vision.FaceLandmarker.create_from_options(options)
 
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
@@ -65,12 +86,13 @@ def main():
 
         frame = cv2.flip(frame, 1)
         rgb   = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        result = face_mesh.process(rgb)
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        result = landmarker.detect_for_video(mp_image, int(time.time() * 1000))
 
         ear = None
 
-        if result.multi_face_landmarks:
-            landmarks = result.multi_face_landmarks[0].landmark
+        if result.face_landmarks:
+            landmarks = result.face_landmarks[0]
 
             left_ear  = eye_aspect_ratio(landmarks, LEFT_EYE)
             right_ear = eye_aspect_ratio(landmarks, RIGHT_EYE)
@@ -125,7 +147,7 @@ def main():
 
     cap.release()
     cv2.destroyAllWindows()
-    face_mesh.close()
+    landmarker.close()
     print(f"Session ended. Total blinks: {blink_count}")
 
 
