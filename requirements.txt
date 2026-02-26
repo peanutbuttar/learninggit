@@ -1,2 +1,4 @@
+# Requires Python 3.10
+# Install packages with: python -m pip install -r requirements.txt
 opencv-python
 mediapipe
